@@ -34,6 +34,9 @@ Task requiring an unresolved decision or understanding gate cannot transition to
 ### T10 — No false verification
 Task not marked complete without explicit verification evidence and validated acceptance criteria.
 
+### T22 — A dropped part of a step is waived on the learner's word, never hidden
+While a task is executing, a learner who drops part of it can waive one acceptance criterion by replying exactly `waive <criterion id>`. The criterion stays in state with its wording, the reason, the time and the authorising message, and an event is recorded. Any other message, including a bare go-ahead such as "ok", leaves the waive command blocked. The task still completes only after a verification run that passes every criterion not waived. A waiver is refused with no reason, for an unknown task or criterion, on a task not in progress, and for a criterion that passed in the latest run. The last criterion still to be run can be waived only with a replacement criterion, which must then pass. The checklist shows a waived criterion as waived, never as passed.
+
 ## Learning
 
 ### T11 — No mastery for reading

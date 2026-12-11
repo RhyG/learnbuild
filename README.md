@@ -108,6 +108,7 @@ You do not need to remember commands. These work at any point:
 | `next` | Moves on to the next step. "start" and "ok" work too. |
 | the name of an option | Makes a choice when you are asked to pick, for example "sqlite". |
 | `review` | After your brief is written, goes through it and the requirements with you one part at a time so you can change them before planning. |
+| `waive <check name>` | Drops one of the current step's checks after you decide to leave that part out. LearnBuild explains it first and saves your reason. |
 | any question | Gets an answer. Asking never changes your files or moves the project on. |
 
 A choice only counts when you reply with the option's exact name. If you say "the simple one", LearnBuild asks you to confirm by name, so that a passing remark is never taken as a decision.
@@ -152,6 +153,14 @@ You:        json-file
 
 LearnBuild: Recorded: games will be saved in a JSON file. Say next to start building it.
 ```
+
+### Leaving part of a step out
+
+Sometimes you decide partway through a step to drop part of it, for example because it does not work well enough yet. A step's checks are fixed when the plan is made, so a check that needs the dropped part can no longer pass, and the project cannot move on until the step is finished.
+
+When this happens, LearnBuild explains which check is affected and gives you two choices: build that part after all, or waive the check. A waived check stays in your project's record with its original wording, your reason and the date. It is never counted as passed, and the checklist shows "1 check waived" next to the step. The step's other checks still have to pass before it is finished. If the waived check was the last one, LearnBuild suggests a replacement that fits what was built, and that replacement has to pass.
+
+To waive, reply with `waive` and the check's name, for example `waive tests-pass`. Nothing else counts, not even "ok".
 
 ## Projects that are not web pages
 
@@ -223,7 +232,8 @@ The tool itself enforces each of these.
 - **Installing software on your computer is left to you.** Commands that install outside the project folder are blocked, including during a step.
 - **A step starts only when you say so.** Your message has to be a go-ahead such as `next`, or the `/learn-build` command.
 - **A decision is recorded only when you name the option.** The AI cannot pick for you.
-- **A step is complete only with evidence.** Every check needs a saved result from a real run.
+- **A step is complete only with evidence.** Every check needs a saved result from a real run, unless you waived it. A step always keeps at least one check that has to pass.
+- **A check is waived only when you say so.** Your message has to be `waive` followed by the check's name. Waived checks stay in the record and are shown as waived.
 - **Explain mode is read-only.** It runs in a restricted helper that can only read.
 
 `docs/DECISIONS.md` describes how each one works, what was tested and where the limits are.

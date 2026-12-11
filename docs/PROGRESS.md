@@ -285,3 +285,11 @@ Live check (Sonnet, headless, the gym log project, `/learn-plan` run as a comman
 
 Not exercised: "Trying it yourself" in a building step, including a learner reporting a fault.
 
+## 2026-12-11 — Waiving a criterion when part of a step is dropped
+
+- `learnbuild task waive`, the `waive <check name>` reply, a replacement for the last remaining criterion, `state.json` schema version 2, and the "Leaving part of a step out" section of the learn-build skill (D45). Acceptance scenario T22 added.
+- 273 tests passing; 22 are new in `test/waive.test.ts`. The template command test learned the `waive` subcommand.
+- Checked by hand on a scratch copy of the reporting learner's real project state (an iPhone app stuck at revision 15 with `tests-pass` recorded as failing): `task waive` at `--expected-revision 15` recorded the waiver at revision 16, `task verify` with only `builds` completed the step at revision 17, the checklist showed "(1 check waived)", and the file was saved as version 2. The learner's own project was not changed.
+
+Not exercised: a live Claude Code session in which the agent explains the waiver and the learner replies `waive <id>`, and the replacement path in a session. Projects need `learnbuild install --force` to get the new skill text.
+

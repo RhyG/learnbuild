@@ -1,4 +1,4 @@
-import type { ProjectState } from '../domain/types.js';
+import type { ProjectState, TaskRecord } from '../domain/types.js';
 import { nextAction } from '../domain/workflow.js';
 
 /**
@@ -20,11 +20,19 @@ export function checklist(state: ProjectState): string {
           : null;
   const bar = '▰'.repeat(done) + '▱'.repeat(tasks.length - done);
   const lines = tasks.map((task) => {
-    if (task.status === 'complete') return `✅ ${task.title}`;
+    const waived = waivedNote(task);
+    if (task.status === 'complete') return `✅ ${task.title}${waived === '' ? '' : ` (${waived})`}`;
     if (task.id !== currentId) return `⬜ ${task.title}`;
-    if (next.action === 'continue_task') return `🔨 ${task.title} (in progress)`;
+    if (next.action === 'continue_task') return `🔨 ${task.title} (in progress${waived === '' ? '' : `, ${waived}`})`;
     if (next.action === 'await_decision' || next.action === 'request_decision') return `🤔 ${task.title} (needs your decision)`;
     return `👉 ${task.title} (next)`;
   });
   return [`${bar}  ${done} of ${tasks.length} steps done`, ...lines].join('\n');
+}
+
+/** "1 check waived" when the learner waived any of the task's criteria, so a waiver never reads as a pass. */
+function waivedNote(task: TaskRecord): string {
+  const count = task.acceptanceCriteria.filter((c) => c.waived !== undefined).length;
+  if (count === 0) return '';
+  return `${count} ${count === 1 ? 'check' : 'checks'} waived`;
 }
