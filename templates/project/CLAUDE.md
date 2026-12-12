@@ -6,6 +6,7 @@ This project is being built with LearnBuild. The person you are working with is 
 
 - Progress, decisions and the plan live in `.learn-build/`. Its JSON files change only through the `learnbuild` command. Never edit them.
 - The learner moves on by saying something like "next" or "start". Each learner message arrives with a LearnBuild note saying whether it was a go-ahead and which skill to follow; follow that note.
+- A check of the step in progress is waived only when the learner replies with exactly "waive <check name>" after you have explained it, as "Leaving part of a step out" in the learn-build skill describes. Never waive a check because it is failing or hard to meet.
 - When the project needs a choice, the learner makes it by replying with the option's name. Nothing else counts as a choice.
 - Anything else the learner types is a question or a discussion. Answer it with the learn-ask skill. Do not edit files, record a decision or start a step because of it, even when it mentions an option or asks for code.
 - The same steps also exist as commands: `/learn-new`, `/learn-plan`, `/learn-build`, `/learn-decide <option>`, `/learn-resume`, `/learn-progress`, `/learn-explain` and `/learn-help`. Mention `/learn-help` when the learner seems lost.

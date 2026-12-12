@@ -20,9 +20,27 @@ export type CheckpointType = (typeof CHECKPOINT_TYPES)[number];
 export const CHECKPOINT_STATUSES = ['pending', 'satisfied', 'deferred'] as const;
 export type CheckpointStatus = (typeof CHECKPOINT_STATUSES)[number];
 
-export interface AcceptanceCriterion {
+/** A criterion as written in a plan, before any work on its task. */
+export interface PlannedCriterion {
   id: string;
   description: string;
+}
+
+/**
+ * Why a criterion no longer has to pass. Only the learner can waive one, so
+ * `authorisationRef` names the message in which they did.
+ */
+export interface CriterionWaiver {
+  reason: string;
+  at: string;
+  authorisationRef: string;
+}
+
+export interface AcceptanceCriterion extends PlannedCriterion {
+  /** Set when the learner dropped this criterion; it stays in state. */
+  waived?: CriterionWaiver;
+  /** Set on a criterion added in place of the task's last remaining one. */
+  replaces?: string;
 }
 
 export interface CriterionResult {
@@ -75,8 +93,14 @@ export interface CheckpointRecord {
   deferredReason?: string;
 }
 
+/**
+ * Version 2 added waived and replacement criteria (DECISIONS D45). Version 1
+ * files load unchanged, since neither field existed in them.
+ */
+export const PROJECT_STATE_VERSION = 2;
+
 export interface ProjectState {
-  schemaVersion: 1;
+  schemaVersion: typeof PROJECT_STATE_VERSION;
   revision: number;
   projectId: string;
   phaseId: string | null;

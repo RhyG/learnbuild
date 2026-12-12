@@ -148,7 +148,11 @@ async function earlyCommitDecision(root: string, command: string): Promise<HookO
 const TURN_MARKER = 'turn.json';
 
 /** What the learner's latest message authorises, decided without a model. */
-export type TurnIntent = { intent: 'go' } | { intent: 'decide'; option: string } | { intent: 'other' };
+export type TurnIntent =
+  | { intent: 'go' }
+  | { intent: 'decide'; option: string }
+  | { intent: 'waive'; criterion: string }
+  | { intent: 'other' };
 
 const GO_WORDS = new Set(['next', 'start', 'begin', 'continue', 'go', 'proceed', 'build', 'building', 'ready', 'carry', 'keep', 'move', 'onward', 'onwards']);
 const AFFIRMATIONS = new Set(['yes', 'yep', 'yeah', 'yup', 'ok', 'okay', 'sure', 'alright', 'fine']);
@@ -170,13 +174,31 @@ function matchOption(prompt: string, options: readonly string[]): string | null 
 }
 
 /**
+ * Matches "waive <criterion id>" and nothing else. Unlike a go-ahead, a bare
+ * "ok" can never waive a check, because the learner must name the one to drop.
+ */
+function matchWaiver(prompt: string, criteria: readonly string[]): string | null {
+  const said = words(prompt);
+  if (said[0] !== 'waive') return null;
+  const rest = said.slice(1).join(' ');
+  const matches = criteria.filter((id) => words(id).join(' ') === rest);
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+/**
  * Classifies a learner message by fixed rules. `go` is a short go-ahead such
  * as "next" or "ok let's start" (or /learn-build). `decide` means the message
  * is one of the pending decision's option names, alone or with a stock lead-in
- * such as "go with". Anything containing a question mark, or any word outside
- * the small go-ahead vocabulary, is `other`.
+ * such as "go with". `waive` means the message is exactly "waive" followed by
+ * one of the waivable criterion ids of the task in progress. Anything
+ * containing a question mark, or any word outside the small go-ahead
+ * vocabulary, is `other`.
  */
-export function classifyPrompt(prompt: string, pendingOptions: readonly string[] | null): TurnIntent {
+export function classifyPrompt(
+  prompt: string,
+  pendingOptions: readonly string[] | null,
+  waivableCriteria: readonly string[] | null = null,
+): TurnIntent {
   const text = prompt.trim();
   if (/^\/learn-build(\s|$)/.test(text)) return { intent: 'go' };
   if (text.startsWith('/learn-decide')) {
@@ -184,6 +206,10 @@ export function classifyPrompt(prompt: string, pendingOptions: readonly string[]
     return pendingOptions?.includes(argument) ? { intent: 'decide', option: argument } : { intent: 'other' };
   }
   if (text.startsWith('/') || text.includes('?')) return { intent: 'other' };
+  if (waivableCriteria !== null) {
+    const criterion = matchWaiver(text, waivableCriteria);
+    if (criterion !== null) return { intent: 'waive', criterion };
+  }
   if (pendingOptions !== null) {
     const option = matchOption(text, pendingOptions);
     if (option !== null) return { intent: 'decide', option };
@@ -207,13 +233,15 @@ async function readTurn(root: string): Promise<TurnIntent> {
 }
 
 /**
- * Starting a task and recording a decision are allowed only on a turn where
- * the learner's own message asked for it, as classified by classifyPrompt.
+ * Starting a task, recording a decision and waiving a criterion are allowed
+ * only on a turn where the learner's own message asked for it, as classified
+ * by classifyPrompt.
  */
 async function authorisedCommandDecision(root: string, command: string): Promise<HookOutcome> {
   const startsTask = /\blearnbuild\s+task\s+start\b/.test(command);
   const resolves = /\blearnbuild\s+decision\s+resolve\b/.test(command);
-  if (!startsTask && !resolves) return 'pass';
+  const waives = /\blearnbuild\s+task\s+waive\b/.test(command);
+  if (!startsTask && !resolves && !waives) return 'pass';
   const turn = await readTurn(root);
   if (startsTask && turn.intent !== 'go') {
     return {
@@ -231,6 +259,17 @@ async function authorisedCommandDecision(root: string, command: string): Promise
         reason:
           'LearnBuild blocked this: a decision is recorded only when the learner\'s latest message was exactly one of the option names (or /learn-decide <option>), and only for that option. ' +
           'Do not choose for them. Show the options and ask them to reply with the name of the one they want.',
+      };
+    }
+  }
+  if (waives) {
+    const named = [...command.matchAll(/--criterion[=\s]+['"]?([a-z0-9._-]+)['"]?/g)].map((m) => m[1]);
+    if (turn.intent !== 'waive' || named.length !== 1 || named[0] !== turn.criterion) {
+      return {
+        allowed: false,
+        reason:
+          'LearnBuild blocked this: a check is waived only when the learner\'s latest message was exactly "waive <check name>", and only for that check. ' +
+          'Do not waive checks for them. Follow "Leaving part of a step out" in the learn-build skill: explain what waiving means, show the reason you will record, and ask them to reply with "waive <check name>" if they want it.',
       };
     }
   }
@@ -261,8 +300,9 @@ function parsePayload(input: string): Record<string, unknown> | null {
  *   any time; the learner runs those (see looksLikeSystemInstall).
  * - Each of a project's first three commits waits until the learner has been
  *   told about it and has replied (see earlyCommitDecision).
- * - `learnbuild task start` and `learnbuild decision resolve` run only on a
- *   turn the learner's own message authorised (see authorisedCommandDecision).
+ * - `learnbuild task start`, `learnbuild decision resolve` and
+ *   `learnbuild task waive` run only on a turn the learner's own message
+ *   authorised (see authorisedCommandDecision).
  */
 export async function preToolDecision(hookInput: string): Promise<HookOutcome> {
   const payload = parsePayload(hookInput);
@@ -422,7 +462,9 @@ export async function promptContext(hookInput: string): Promise<string> {
   const prompt = typeof payload['prompt'] === 'string' ? payload['prompt'].trim() : '';
   const isCommand = prompt.startsWith('/learn-');
   const pending = state.pendingDecisionId !== null ? state.decisions[state.pendingDecisionId] : undefined;
-  const turn = classifyPrompt(prompt, pending ? pending.options : null);
+  const current = state.status === 'executing' && state.taskId !== null ? state.tasks[state.taskId] : undefined;
+  const waivable = current ? current.acceptanceCriteria.filter((c) => c.waived === undefined).map((c) => c.id) : null;
+  const turn = classifyPrompt(prompt, pending ? pending.options : null, waivable);
   await writeFileAtomic(join(root, STATE_DIR, TURN_MARKER), `${JSON.stringify(turn)}\n`).catch(() => undefined);
 
   const recorded =
@@ -437,14 +479,18 @@ export async function promptContext(hookInput: string): Promise<string> {
   }
   if (isCommand) {
     if (turn.intent !== 'other') {
-      lines.push(`Pass --confirm-ref 'learner-message-${String(payload['prompt_id'] ?? payload['session_id'] ?? Date.now())}' to learnbuild task start or learnbuild decision resolve.`);
+      lines.push(`Pass --confirm-ref 'learner-message-${String(payload['prompt_id'] ?? payload['session_id'] ?? Date.now())}' to learnbuild task start, learnbuild decision resolve or learnbuild task waive.`);
     }
     return lines.join('\n');
   }
 
   const confirmRef = `learner-message-${String(payload['prompt_id'] ?? payload['session_id'] ?? Date.now())}`;
-  if (turn.intent !== 'other') lines.push(`If you run learnbuild task start or learnbuild decision resolve this turn, pass --confirm-ref '${confirmRef}'.`);
-  if (turn.intent === 'decide') {
+  if (turn.intent !== 'other') lines.push(`If you run learnbuild task start, learnbuild decision resolve or learnbuild task waive this turn, pass --confirm-ref '${confirmRef}'.`);
+  if (turn.intent === 'waive') {
+    lines.push(
+      `The learner's message is "waive ${turn.criterion}" for task "${state.taskId}". That is their explicit go-ahead to waive that one check: follow "Leaving part of a step out" in the learn-build skill now, with the reason you agreed with them.`,
+    );
+  } else if (turn.intent === 'decide') {
     lines.push(
       `The learner's message is the option name "${turn.option}" for the decision above. That is their explicit choice: follow the learn-decide skill now with "${turn.option}".`,
     );
@@ -462,6 +508,7 @@ export async function promptContext(hookInput: string): Promise<string> {
         'Answering a question does not change the task in progress. Carry on with the task only if the learner asks you to continue.',
         'If the learner is installing a tool you asked them to install and has a question, an error or output to show you, help them through it as "Checking the tools" in the learn-build skill describes. You may run commands that only read, such as version checks, to find the cause.',
         'If you asked the learner to try what this step built and this message says what happened, follow "Trying it yourself" in the learn-build skill: fix what they report as wrong, or save their report and finish the step.',
+        'If the learner decides to leave out part of this step, follow "Leaving part of a step out" in the learn-build skill. A check is waived only when they reply with exactly "waive <check name>".',
       );
     } else if (!pending && Object.keys(state.tasks).length === 0 && (await briefIsWritten(root))) {
       lines.push(

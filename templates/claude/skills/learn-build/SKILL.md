@@ -1,7 +1,7 @@
 ---
 name: learn-build
 description: Start or continue the next LearnBuild step, teaching as it goes and verifying the result. Use when the learner runs /learn-build or gives a go-ahead such as "next" or "start" and the project has a plan.
-allowed-tools: Bash(learnbuild next), Bash(learnbuild status), Bash(learnbuild progress), Bash(learnbuild decision request *), Bash(learnbuild task start *), Bash(learnbuild task verify *), Bash(learnbuild checkpoint satisfy *), Bash(learnbuild checkpoint defer *), Bash(learnbuild learner evidence *), Write, Edit
+allowed-tools: Bash(learnbuild next), Bash(learnbuild status), Bash(learnbuild progress), Bash(learnbuild decision request *), Bash(learnbuild task start *), Bash(learnbuild task verify *), Bash(learnbuild task waive *), Bash(learnbuild checkpoint satisfy *), Bash(learnbuild checkpoint defer *), Bash(learnbuild learner evidence *), Write, Edit
 ---
 
 # Build the next step
@@ -98,7 +98,7 @@ A task tagged `automated-testing` in a project that has no tests yet is the step
 5. Add tests for the rest of what has been built so far. Tell the learner what the tests cover and what they leave unchecked.
 6. Give the learner the command that runs every test, and tell them that later steps add tests as they go.
 
-Then verify. For every acceptance criterion of the task:
+Then verify. For every acceptance criterion of the task that has not been waived (see "Leaving part of a step out"):
 1. Run a real check: a command whose output shows the criterion is met, or a test once the project has tests.
 2. Save the output: `mkdir -p .learn-build/evidence` and write it to `.learn-build/evidence/<task id>-<criterion id>.txt`.
 
@@ -140,7 +140,7 @@ If the learner has said they would rather make commits themselves, do not commit
 
 ### Recording the result
 
-Record the results in one command, with one `--result` per criterion:
+Record the results in one command, with one `--result` per criterion. Leave out criteria that have been waived; the command refuses them.
 `learnbuild task verify --id <task id> --result '<criterion id>=pass@.learn-build/evidence/<file>' --result '<criterion id>=fail@.learn-build/evidence/<file>'`
 
 Mark a criterion `pass` only if you ran its check in this session and saw it succeed. If a check fails, fix the problem and run it again. If you cannot fix it, record `fail` and tell the learner what is wrong.
@@ -150,6 +150,28 @@ When the task is verified:
 - Say what a command checked, what the learner tried themselves, and anything that neither covered.
 - Show the updated checklist from `learnbuild next`.
 - Stop after this one step, and end by telling them to say **next** when they are ready for the following one.
+
+### Leaving part of a step out
+
+During a step the learner may decide to leave part of it out, for example because it does not work well enough or they no longer want it. A step's checks cannot be reworded once the plan is applied, so a check whose wording needs the dropped part can never pass, and the project cannot move on until the step is finished. Waiving that check is how the learner records the change honestly.
+
+When the learner drops part of the step:
+
+1. Remove what was built for the dropped part, finish the rest of the step, and say what was taken out.
+2. Read the step's checks (`task.acceptanceCriteria` in the output of `learnbuild next`). Find any check whose wording needs the dropped part. If none does, carry on as normal.
+3. For such a check, explain in plain words:
+   - which check it is, its wording, and why it can no longer pass
+   - their two choices: build the dropped part after all so the check can pass, or waive the check
+   - what waiving means: the check stays in the project's record with its original wording, marked as waived with their reason and the date. It never counts as passed, and the checklist shows "1 check waived" beside the step. Every other check of the step still has to pass a fresh run.
+   - the reason you would record, in a sentence or two using their words, and ask them to correct it
+4. If it is the step's last check that has not been waived, a step cannot finish with nothing run, so waiving it also adds a replacement check. Propose one that fits what was built and that a command can show, such as a build or a test run, with a short id and its wording, and ask them to correct it as well. The replacement has to pass before the step is finished.
+5. Tell them to reply with exactly `waive <check id>` if they want to waive it, and that any other reply keeps the check. Then stop and wait. The project allows a waiver only on a turn whose message is exactly that.
+
+When the learner replies `waive <check id>`:
+
+1. If this conversation does not show you explaining the waiver and agreeing a reason with them, do steps 3 to 5 first and ask them to reply again. Do not run the command.
+2. Run `learnbuild task waive --id <task id> --criterion <check id> --reason '<the agreed reason>' --confirm-ref '<ref>' --expected-revision <revision>`, using the confirm ref and the state revision given in the LearnBuild note for this message. When the check is the last one not waived, add `--replacement '<new id>=<agreed wording>'`; otherwise leave it out, because the command refuses a replacement while other checks remain.
+3. Tell them what was recorded. Then run every remaining check again, follow "Trying it yourself" if they have not tried the step yet, commit, and record the result as described above.
 
 ## `done`
 Every planned step is complete. Tell the learner what they have built, and that saying what they want to add next will start a new plan.

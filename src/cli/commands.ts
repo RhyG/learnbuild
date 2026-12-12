@@ -16,6 +16,7 @@ import {
   selectTask,
   startTask,
   verifyTask,
+  waiveCriterion,
 } from '../domain/workflow.js';
 import { STARTER_COMPETENCIES } from '../learning/catalogue.js';
 import {
@@ -73,6 +74,8 @@ Workflow (mutating, revision-checked):
   task select --id <id>
   task start --id <id> --confirm-ref <ref>
   task verify --id <id> --result <criterion=pass|fail@evidence-ref>...
+  task waive --id <id> --criterion <id> --reason <text> --confirm-ref <ref> [--replacement <id=description>]
+                                     drop one criterion of the task in progress; the learner authorises it
 
 Learning threads (never change workflow state):
   ask --topic <text> [--summary <text>] [--ref <ref>] [--thread-id <id>] [--parent <id>]
@@ -127,6 +130,7 @@ const OPTIONS = {
   depends: { type: 'string' },
   checkpoints: { type: 'string' },
   criterion: { type: 'string', multiple: true },
+  replacement: { type: 'string' },
   result: { type: 'string', multiple: true },
   topic: { type: 'string' },
   summary: { type: 'string' },
@@ -360,6 +364,20 @@ async function dispatch(
       return commitWorkflow((s) =>
         startTask(s, { taskId: required(values, 'id'), authorisationRef: required(values, 'confirm-ref'), at }),
       );
+    case 'task waive': {
+      const criteria = values.criterion ?? [];
+      if (criteria.length !== 1) fail('INVALID_INPUT', 'task waive takes exactly one --criterion.');
+      return commitWorkflow((s) =>
+        waiveCriterion(s, {
+          taskId: required(values, 'id'),
+          criterionId: criteria[0]!,
+          reason: required(values, 'reason'),
+          authorisationRef: required(values, 'confirm-ref'),
+          ...(values.replacement !== undefined ? { replacement: parseCriterion(values.replacement) } : {}),
+          at,
+        }),
+      );
+    }
     case 'task verify':
       return commitWorkflow((s) =>
         verifyTask(s, { taskId: required(values, 'id'), results: (values.result ?? []).map(parseResult), at }),

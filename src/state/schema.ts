@@ -2,6 +2,7 @@ import { fail } from '../domain/errors.js';
 import {
   CHECKPOINT_STATUSES,
   CHECKPOINT_TYPES,
+  PROJECT_STATE_VERSION,
   TASK_STATUSES,
   WORKFLOW_STATUSES,
   type ProjectState,
@@ -61,7 +62,7 @@ function validateProjectState(raw: unknown): ProjectState {
   if (!v.isObject('state', raw)) v.throwIfInvalid('state.json');
   const s = raw as Record<string, unknown>;
 
-  if (s['schemaVersion'] !== 1) v.problem('schemaVersion', 'expected 1');
+  if (s['schemaVersion'] !== PROJECT_STATE_VERSION) v.problem('schemaVersion', `expected ${PROJECT_STATE_VERSION}`);
   v.integer('revision', s['revision']);
   v.string('projectId', s['projectId']);
   v.nullableString('phaseId', s['phaseId']);
@@ -132,13 +133,35 @@ function validateProjectState(raw: unknown): ProjectState {
         if (!hasKey(checkpoints, cp)) v.problem(`${path}.checkpointIds`, `unknown checkpoint "${cp}"`);
       }
     }
+    // Ids of criteria that still have to pass, used by the completion check below.
+    const toRun: string[] = [];
     if (v.array(`${path}.acceptanceCriteria`, item['acceptanceCriteria'])) {
-      item['acceptanceCriteria'].forEach((c, i) => {
+      const criteria = item['acceptanceCriteria'];
+      const waivedIds = new Set<unknown>();
+      criteria.forEach((c, i) => {
         const cpath = `${path}.acceptanceCriteria[${i}]`;
         if (!v.isObject(cpath, c)) return;
         v.string(`${cpath}.id`, c['id']);
         v.string(`${cpath}.description`, c['description']);
+        const waiver = c['waived'];
+        if (waiver === undefined) {
+          if (typeof c['id'] === 'string') toRun.push(c['id']);
+        } else if (v.isObject(`${cpath}.waived`, waiver)) {
+          v.string(`${cpath}.waived.reason`, waiver['reason']);
+          v.string(`${cpath}.waived.at`, waiver['at']);
+          v.string(`${cpath}.waived.authorisationRef`, waiver['authorisationRef']);
+          waivedIds.add(c['id']);
+        }
       });
+      criteria.forEach((c, i) => {
+        if (typeof c !== 'object' || c === null || (c as Record<string, unknown>)['replaces'] === undefined) return;
+        const replaces = (c as Record<string, unknown>)['replaces'];
+        const rpath = `${path}.acceptanceCriteria[${i}].replaces`;
+        if (v.string(rpath, replaces) && !waivedIds.has(replaces)) v.problem(rpath, `"${replaces}" is not a waived criterion of this task`);
+      });
+      if (criteria.length > 0 && toRun.length === 0) {
+        v.problem(`${path}.acceptanceCriteria`, 'at least one criterion must still be run; all of them are waived');
+      }
     }
     if (v.array(`${path}.verifications`, item['verifications'])) {
       item['verifications'].forEach((rec, i) => {
@@ -158,9 +181,20 @@ function validateProjectState(raw: unknown): ProjectState {
       });
     }
     if (item['status'] === 'complete') {
+      // An accepted run must include a pass for every criterion that was not waived.
       const verifications = Array.isArray(item['verifications']) ? item['verifications'] : [];
-      const accepted = verifications.some((r) => typeof r === 'object' && r !== null && (r as Record<string, unknown>)['accepted'] === true);
-      if (!accepted) v.problem(`${path}.status`, 'a complete task needs an accepted verification');
+      const covers = (rec: unknown): boolean => {
+        if (typeof rec !== 'object' || rec === null) return false;
+        const r = rec as Record<string, unknown>;
+        if (r['accepted'] !== true || !Array.isArray(r['results'])) return false;
+        const passed = new Set(
+          r['results'].map((x) => (typeof x === 'object' && x !== null && (x as Record<string, unknown>)['outcome'] === 'pass' ? (x as Record<string, unknown>)['criterionId'] : null)),
+        );
+        return toRun.every((id) => passed.has(id));
+      };
+      if (!verifications.some(covers)) {
+        v.problem(`${path}.status`, 'a complete task needs an accepted verification that passes every criterion not waived');
+      }
     }
   });
 
@@ -257,8 +291,14 @@ function hasKey(container: unknown, key: string): boolean {
 
 export const projectStateSchema: DocumentSchema<ProjectState> = {
   name: 'state.json',
-  currentVersion: 1,
-  migrations: {},
+  currentVersion: PROJECT_STATE_VERSION,
+  migrations: {
+    // Version 2 added the optional `waived` and `replaces` fields on criteria.
+    // A version 1 file has neither, so it is already valid as version 2. The
+    // number changes so that an older LearnBuild refuses a file with waivers
+    // instead of showing waived criteria as passed.
+    1: (raw) => raw,
+  },
   validate: validateProjectState,
 };
 

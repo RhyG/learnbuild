@@ -255,7 +255,7 @@ describe('skill templates match the real CLI', () => {
     const root = await tempDir();
     const commands = new Set<string>();
     for (const content of (await renderTemplates()).values()) {
-      for (const match of content.matchAll(/learnbuild ((?:[a-z]+)(?: (?:add|request|resolve|satisfy|defer|select|start|verify|switch|overview|list|read|search|symbol|mode|evidence|apply))?)/g)) {
+      for (const match of content.matchAll(/learnbuild ((?:[a-z]+)(?: (?:add|request|resolve|satisfy|defer|select|start|verify|waive|switch|overview|list|read|search|symbol|mode|evidence|apply))?)/g)) {
         commands.add(match[1]!);
       }
     }

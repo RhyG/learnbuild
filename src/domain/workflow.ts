@@ -1,11 +1,12 @@
 import { COMPETENCY_IDS } from '../learning/catalogue.js';
 import { fail } from './errors.js';
+import { PROJECT_STATE_VERSION } from './types.js';
 import type {
-  AcceptanceCriterion,
   CheckpointRecord,
   CheckpointType,
   CriterionResult,
   DecisionRecord,
+  PlannedCriterion,
   ProjectState,
   TaskRecord,
   TransitionResult,
@@ -64,7 +65,7 @@ export interface CreateProjectInput {
 export function createProject(input: CreateProjectInput): ProjectState {
   assertId('project', input.projectId);
   return {
-    schemaVersion: 1,
+    schemaVersion: PROJECT_STATE_VERSION,
     revision: 0,
     projectId: input.projectId,
     phaseId: input.phaseId ?? null,
@@ -163,7 +164,7 @@ export interface AddTaskInput {
   title: string;
   dependencies?: string[];
   checkpointIds?: string[];
-  acceptanceCriteria?: AcceptanceCriterion[];
+  acceptanceCriteria?: PlannedCriterion[];
   competencyIds?: string[];
   at: string;
 }
@@ -192,7 +193,8 @@ export function addTask(state: ProjectState, input: AddTaskInput): TransitionRes
     title: input.title,
     dependencies: [...dependencies],
     checkpointIds: [...checkpointIds],
-    acceptanceCriteria: acceptanceCriteria.map((c) => ({ ...c })),
+    // Only the id and wording are copied, so a plan cannot arrive already waived.
+    acceptanceCriteria: acceptanceCriteria.map((c) => ({ id: c.id, description: c.description })),
     status: 'pending',
     verifications: [],
   };
@@ -455,8 +457,9 @@ export interface VerifyTaskInput {
 
 /**
  * Records verification evidence. The task completes only when every acceptance
- * criterion has a passing result with an evidence reference; a failing run is
- * recorded and the task stays executing.
+ * criterion that has not been waived has a passing result with an evidence
+ * reference; a failing run is recorded and the task stays executing. Waived
+ * criteria are left out of the run.
  */
 export function verifyTask(state: ProjectState, input: VerifyTaskInput): TransitionResult<ProjectState> {
   const task = getTask(state, input.taskId);
@@ -466,9 +469,13 @@ export function verifyTask(state: ProjectState, input: VerifyTaskInput): Transit
   if (task.acceptanceCriteria.length === 0) {
     fail('VERIFICATION_REJECTED', `Task "${task.id}" has no acceptance criteria to verify against.`);
   }
-  const known = new Set(task.acceptanceCriteria.map((c) => c.id));
+  const known = new Set(task.acceptanceCriteria.filter((c) => c.waived === undefined).map((c) => c.id));
+  const waived = new Set(task.acceptanceCriteria.filter((c) => c.waived !== undefined).map((c) => c.id));
   const seen = new Set<string>();
   for (const result of input.results) {
+    if (waived.has(result.criterionId)) {
+      fail('VERIFICATION_REJECTED', `"${result.criterionId}" was waived by the learner; leave it out of the results.`);
+    }
     if (!known.has(result.criterionId)) {
       fail('VERIFICATION_REJECTED', `"${result.criterionId}" is not an acceptance criterion of "${task.id}".`);
     }
@@ -503,13 +510,96 @@ export function verifyTask(state: ProjectState, input: VerifyTaskInput): Transit
   };
 }
 
+export interface WaiveCriterionInput {
+  taskId: string;
+  criterionId: string;
+  reason: string;
+  /** Reference to the learner's message that asked for the waiver. */
+  authorisationRef: string;
+  /** Required when the waived criterion is the task's last one, and refused otherwise. */
+  replacement?: PlannedCriterion;
+  at: string;
+}
+
+/**
+ * Marks one acceptance criterion of the executing task as waived, for when
+ * the learner drops the part of the step it covers. Nothing is removed: the
+ * criterion keeps its wording and gains the reason, the time and the
+ * authorising message. The task is not completed here; the next verify run
+ * completes it once every remaining criterion passes.
+ *
+ * At least one criterion must remain to be run, so a task can never finish
+ * without evidence. Waiving the last one therefore needs a replacement
+ * criterion that fits what was built, which must then pass a real run.
+ */
+export function waiveCriterion(state: ProjectState, input: WaiveCriterionInput): TransitionResult<ProjectState> {
+  if (input.authorisationRef.trim() === '') {
+    fail('CONFIRMATION_REQUIRED', 'Waiving a criterion needs a reference to the learner\'s explicit instruction.');
+  }
+  if (input.reason.trim() === '') fail('INVALID_INPUT', 'Waiving a criterion needs a reason.');
+  const task = getTask(state, input.taskId);
+  if (task.status !== 'executing') {
+    fail('INVALID_TRANSITION', `Task "${task.id}" is ${task.status}; only a criterion of the task in progress can be waived.`, {
+      taskId: task.id,
+      status: task.status,
+    });
+  }
+  const criterion = task.acceptanceCriteria.find((c) => c.id === input.criterionId);
+  if (!criterion) {
+    fail('INVALID_INPUT', `"${input.criterionId}" is not an acceptance criterion of "${task.id}".`, { criterionId: input.criterionId });
+  }
+  if (criterion.waived !== undefined) {
+    fail('INVALID_TRANSITION', `"${criterion.id}" has already been waived.`, { criterionId: criterion.id });
+  }
+  const latest = task.verifications.at(-1);
+  if (latest?.results.some((r) => r.criterionId === criterion.id && r.outcome === 'pass')) {
+    fail('INVALID_TRANSITION', `"${criterion.id}" passed in the latest run, so there is nothing to waive.`, { criterionId: criterion.id });
+  }
+  const remaining = task.acceptanceCriteria.filter((c) => c.waived === undefined && c.id !== criterion.id);
+  if (remaining.length === 0 && input.replacement === undefined) {
+    fail(
+      'INVALID_INPUT',
+      `"${criterion.id}" is the last criterion of "${task.id}" still to be run. Waiving it needs a replacement criterion that fits what was built.`,
+      { criterionId: criterion.id },
+    );
+  }
+  if (remaining.length > 0 && input.replacement !== undefined) {
+    fail('INVALID_INPUT', `A replacement is only added when the last remaining criterion is waived; "${task.id}" has others still to run.`, {
+      remaining: remaining.map((c) => c.id),
+    });
+  }
+  if (input.replacement !== undefined) {
+    assertId('criterion', input.replacement.id);
+    assertNonEmpty('criterion description', input.replacement.description);
+    if (task.acceptanceCriteria.some((c) => c.id === input.replacement!.id)) {
+      fail('DUPLICATE_ID', `Criterion "${input.replacement.id}" already exists on "${task.id}".`, { id: input.replacement.id });
+    }
+  }
+
+  const next = clone(state);
+  const updated = getTask(next, task.id);
+  const target = updated.acceptanceCriteria.find((c) => c.id === criterion.id)!;
+  target.waived = { reason: input.reason.trim(), at: input.at, authorisationRef: input.authorisationRef };
+  if (input.replacement !== undefined) {
+    updated.acceptanceCriteria.push({ id: input.replacement.id, description: input.replacement.description, replaces: criterion.id });
+  }
+  const details: Record<string, unknown> = {
+    taskId: task.id,
+    criterionId: criterion.id,
+    reason: target.waived.reason,
+    authorisationRef: input.authorisationRef,
+  };
+  if (input.replacement !== undefined) details['replacementId'] = input.replacement.id;
+  return { state: next, events: [event('criterion_waived', input.at, details)] };
+}
+
 export interface PlanInput {
   phaseId?: string;
   tasks: {
     id: string;
     title: string;
     dependencies?: string[];
-    acceptanceCriteria: AcceptanceCriterion[];
+    acceptanceCriteria: PlannedCriterion[];
     competencyIds?: string[];
   }[];
   decisions?: { id: string; question: string; options: string[]; taskId: string }[];

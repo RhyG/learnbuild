@@ -19,5 +19,9 @@ export const COMMAND_GUIDE: readonly GuideEntry[] = [
 export const THINGS_TO_SAY: readonly GuideEntry[] = [
   { command: 'next', what: 'Moves on to the next step. "start" and "ok" work too.' },
   { command: 'the name of an option', what: 'Makes a choice when you are asked to pick, for example "sqlite".' },
+  {
+    command: 'waive <check name>',
+    what: 'Drops one of the current step\'s checks after you decide to leave that part out. LearnBuild explains it first and saves your reason.',
+  },
   { command: 'any question', what: 'Gets an answer. Asking never changes your files or moves the project on.' },
 ];

@@ -17,6 +17,7 @@ Reply with these three parts.
 |---|---|
 | `next` | Moves on to the next step. "start" and "ok" work too. |
 | the name of an option | Makes a choice when you are asked to pick, for example "sqlite". |
+| `waive <check name>` | Drops one of the current step's checks after you decide to leave that part out. LearnBuild explains it first and saves your reason. |
 | any question | Gets an answer. Asking never changes your files or moves the project on. |
 
 **Commands**
